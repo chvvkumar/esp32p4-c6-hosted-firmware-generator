@@ -13,7 +13,7 @@
     6. (Optional) Flashes the device immediately.
 
 .PARAMETER IdfVersion
-    The ESP-IDF version to use for the HOST build (Default: v5.5.2)
+    The ESP-IDF version to use for the HOST build (Default: v5.5.7)
 .PARAMETER WorkDir
     The directory where projects will be downloaded and built.
 .PARAMETER OutputDir
@@ -21,16 +21,18 @@
 .PARAMETER SlaveChip
     The chip used as the slave (network adapter). Default: esp32c6.
 .PARAMETER EspHostedRef
-    The esp-hosted-mcu branch, tag, or commit to build from. Default: main.
+    The esp-hosted-mcu branch or tag to build from. Default: release/v2.x.
+    The 3.x line (main) has a different layout and is not supported.
 #>
 
 param(
-    [string]$IdfVersion = "v5.5.2",
+    [string]$IdfVersion = "v5.5.7",
     [string]$WorkDir = "C:\ESP_Build_Fast",
     [string]$OutputDir = "", # If empty, defaults to $WorkDir\firmware
     [string]$SlaveChip = "esp32c6",
     [string]$ExistingIdfPath = "",
-    [string]$EspHostedRef = "main",
+    # main is esp-hosted 3.x, which dropped slave/ and examples/host_performs_slave_ota.
+    [string]$EspHostedRef = "release/v2.x",
     [string]$Device = ""
 )
 
@@ -86,7 +88,9 @@ if ([string]::IsNullOrWhiteSpace($ExistingIdfPath)) {
 
 # --- 2. Clone ESP-Hosted Repo ---
 Write-Step "Cloning ESP-Hosted Repository"
-$EspHostedRepoPath = Join-Path $WorkDir "esp-hosted-mcu-repo"
+# Folder must be named esp_hosted: the host build uses it through override_path, and
+# a local component takes its CMake name from its folder.
+$EspHostedRepoPath = Join-Path $WorkDir "esp_hosted"
 if (-not (Test-Path $EspHostedRepoPath)) {
     Write-Host "Cloning esp-hosted-mcu (ref: $EspHostedRef)..."
     git clone --depth 1 -b $EspHostedRef https://github.com/espressif/esp-hosted-mcu.git $EspHostedRepoPath
@@ -95,6 +99,9 @@ if (-not (Test-Path $EspHostedRepoPath)) {
     git -C $EspHostedRepoPath fetch --depth 1 origin $EspHostedRef
     git -C $EspHostedRepoPath checkout FETCH_HEAD
 }
+# The host component compiles common/protobuf-c, which is a submodule.
+git -C $EspHostedRepoPath submodule update --init --recursive --depth 1
+if ($LASTEXITCODE -ne 0) { Write-ErrorMsg "Failed to fetch esp-hosted submodules." }
 
 # --- 3. Build Slave Firmware (ESP32-C6) ---
 Write-Step "Building Slave Firmware ($SlaveChip)"
@@ -153,6 +160,14 @@ Set-Location $HostDir
 # Ensure clean config start
 if (Test-Path (Join-Path $HostDir "sdkconfig")) { Remove-Item (Join-Path $HostDir "sdkconfig") -Force }
 
+# Build the host against the cloned esp-hosted source, the same tree the slave was built
+# from. The example asks the registry for version "*", which now resolves to 3.x.
+$HostManifest = Join-Path $HostDir "main/idf_component.yml"
+$ManifestText = Get-Content $HostManifest -Raw
+$Pinned = $ManifestText -replace '(?m)^([ \t]*)espressif/esp_hosted:[ \t\r]*$', "`$0`n`$1  override_path: `"$($EspHostedRepoPath -replace '\\','/')`""
+if ($Pinned -eq $ManifestText) { Write-ErrorMsg "Could not pin espressif/esp_hosted in $HostManifest" }
+Set-Content -Path $HostManifest -Value $Pinned -NoNewline
+
 # P4 + SDIO Configuration (Apply BEFORE set-target)
 $ConfigContent = @"
 CONFIG_OTA_METHOD_PARTITION=y
@@ -161,9 +176,17 @@ CONFIG_OTA_METHOD_HTTPS=n
 CONFIG_ESP_HOSTED_TRANSPORT_SDIO=y
 "@
 Add-Content -Path (Join-Path $HostDir "sdkconfig.defaults") -Value $ConfigContent
-if (-not $Profile.HasDisplay) {
-    Add-Content -Path (Join-Path $HostDir "sdkconfig.defaults") -Value "CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y`nCONFIG_ESPTOOLPY_FLASHSIZE=`"8MB`""
+Add-Content -Path (Join-Path $HostDir "sdkconfig.defaults") -Value "CONFIG_ESPTOOLPY_FLASHSIZE_$($Profile.FlashSize)=y`nCONFIG_ESPTOOLPY_FLASHSIZE=`"$($Profile.FlashSize)`""
+
+# P4 silicon line. ESP-IDF 5.5.3+ defaults to rev 3.x; a 3.x image does not boot on
+# rev < 3.0 and vice versa, so each profile pins it (P4Rev is validated by the loader).
+$RevConfig = if ($Profile.P4Rev -eq 'v3') {
+    # WARN log level keeps the 3.x bootloader under the 0x6000 bytes before the partition table.
+    "# CONFIG_ESP32P4_SELECTS_REV_LESS_V3 is not set`nCONFIG_ESP32P4_REV_MIN_300=y`nCONFIG_BOOTLOADER_LOG_LEVEL_WARN=y"
+} else {
+    "CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`nCONFIG_ESP32P4_REV_MIN_1=y"
 }
+Add-Content -Path (Join-Path $HostDir "sdkconfig.defaults") -Value $RevConfig
 
 if ($Profile.HasDisplay) {
     Write-Step "Applying display overlay for $($Profile.Id)"
@@ -189,14 +212,18 @@ if ($Profile.HasDisplay) {
     # Substitute BSP CMake name in main/CMakeLists.txt
     $cml = Get-Content (Join-Path $HostDir "main/CMakeLists.txt") -Raw
     $cml = $cml.Replace("@BSP_COMPONENT@", $Profile.Bsp.CmakeName)
+    $cml = $cml.Replace("@ROTATE_180@", [string][int][bool]$Profile['Rotate180'])
     Set-Content -Path (Join-Path $HostDir "main/CMakeLists.txt") -Value $cml -Encoding utf8
 
-    # Device partition table (optional)
+    # Device partition table (optional, overrides _common-display/partitions.csv)
     if ($Profile.ContainsKey('PartitionsCsv')) {
         Copy-Item -Path (Join-Path $Profile._Path $Profile.PartitionsCsv) -Destination (Join-Path $HostDir "partitions.csv") -Force
     }
 
-    # Device sdkconfig fragment
+    # Shared display sdkconfig (came in with the common overlay)
+    Add-Content -Path (Join-Path $HostDir "sdkconfig.defaults") -Value (Get-Content (Join-Path $HostDir "sdkconfig.display") -Raw)
+
+    # Device sdkconfig fragment (optional)
     if ($Profile.ContainsKey('SdkconfigFragment')) {
         $frag = Get-Content (Join-Path $Profile._Path $Profile.SdkconfigFragment) -Raw
         Add-Content -Path (Join-Path $HostDir "sdkconfig.defaults") -Value $frag

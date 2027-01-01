@@ -88,13 +88,20 @@ static lv_display_t *display_start_no_touch(void)
         .flags = {
             .buff_dma    = true,
             .buff_spiram = true,
-            .sw_rotate   = false,
+            /* Rotation is done on the pixels, not with a panel MADCTL write. */
+            .sw_rotate   = SLAVE_OTA_ROTATE_180,
         },
     };
     const lvgl_port_display_dsi_cfg_t dpi_cfg = {
         .flags = { .avoid_tearing = false },
     };
     lv_display_t *disp = lvgl_port_add_disp_dsi(&disp_cfg, &dpi_cfg);
+#if SLAVE_OTA_ROTATE_180
+    if (disp && lvgl_port_lock(0)) {
+        lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_180);
+        lvgl_port_unlock();
+    }
+#endif
     bsp_display_backlight_on();
     return disp;
 }

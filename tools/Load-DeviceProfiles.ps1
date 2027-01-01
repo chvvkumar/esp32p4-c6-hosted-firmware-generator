@@ -16,6 +16,10 @@ function Get-DeviceProfiles {
         $manifestPath = Join-Path $dir.FullName 'device.psd1'
         if (-not (Test-Path $manifestPath)) { continue }
         $data = Import-PowerShellDataFile -Path $manifestPath
+        # ESP32-P4 rev < 3.0 and rev 3.x need different binaries, so every profile must choose.
+        if ($data['P4Rev'] -notin 'lt3', 'v3') {
+            throw "$manifestPath : P4Rev must be 'lt3' (silicon below 3.0) or 'v3' (3.x)"
+        }
         $data.Id = $dir.Name
         $data._Path = $dir.FullName
         $profiles += $data
