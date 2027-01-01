@@ -1,0 +1,2 @@
+# The round package serves both round boards; this picks the 3.4-inch 800x800 panel.
+CONFIG_BSP_LCD_TYPE_800_800_3_4_INCH=y

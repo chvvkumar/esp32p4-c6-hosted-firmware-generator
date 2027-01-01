@@ -5,7 +5,7 @@ $root = Join-Path (Split-Path $PSScriptRoot -Parent) 'devices'
 $profiles = Get-DeviceProfiles -DevicesRoot $root
 
 $ids = ($profiles | ForEach-Object { $_.Id }) | Sort-Object
-if (($ids -join ',') -ne 'headless,waveshare-p4-touch-4b,waveshare-p4-touch-7b') {
+if (($ids -join ',') -ne 'headless,waveshare-p4-touch-3.4c,waveshare-p4-touch-4b,waveshare-p4-touch-4c,waveshare-p4-touch-7b') {
     throw "FAIL: unexpected device ids: $($ids -join ',')"
 }
 

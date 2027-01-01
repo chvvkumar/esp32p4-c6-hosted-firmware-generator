@@ -62,7 +62,9 @@ Each folder under `devices\` holds one profile. The folder name is the profile i
 | Id | Board | Screen | P4 silicon | Flash size | Slave offset |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `headless` | Any ESP32-P4 + ESP32-C6 board, serial console only | None | Below 3.0 | 8MB | `0x5F0000` |
-| `waveshare-p4-touch-4b` | Waveshare ESP32-P4-WIFI6-Touch-LCD-4B | 720x720 | Below 3.0 | 16MB | `0xB00000` |
+| `waveshare-p4-touch-3.4c` | Waveshare ESP32-P4-WIFI6-Touch-LCD-3.4C | 800x800 round | Below 3.0 | 16MB | `0xB00000` |
+| `waveshare-p4-touch-4b` | Waveshare ESP32-P4-WIFI6-Touch-LCD-4B | 720x720 square | Below 3.0 | 16MB | `0xB00000` |
+| `waveshare-p4-touch-4c` | Waveshare ESP32-P4-WIFI6-Touch-LCD-4C | 720x720 round | Below 3.0 | 16MB | `0xB00000` |
 | `waveshare-p4-touch-7b` | Waveshare ESP32-P4-WIFI6-Touch-LCD-7B | 1024x600 | 3.x | 16MB | `0xB00000` |
 
 Profiles with a screen show the co-processor update progress on the display. They share the code, partition table and sdkconfig in `devices\_common-display`.
